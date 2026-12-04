@@ -1,34 +1,42 @@
 import React, { useState, useEffect } from 'react';
-import { ExoskeletonService } from '../services/api';
-import { ExoSessionLiveState } from '../types';
+import { ExoskeletonService, DataService } from '../services/api';
+import { ExoSessionLiveState, ExoTelemetry, ExoDeviceStatus } from '../types';
 import { io, Socket } from 'socket.io-client';
-import { Play, Pause, Square, AlertOctagon, RotateCcw } from 'lucide-react';
+import { Play, Pause, Square, AlertOctagon, RotateCcw, Cpu, Activity, Zap, Thermometer } from 'lucide-react';
 
 interface LiveSessionViewProps {
   sessionId: number;
   onBack: () => void;
 }
 
+const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || 'http://localhost:5000';
+
 export default function LiveSessionView({ sessionId, onBack }: LiveSessionViewProps) {
   const [exoState, setExoState] = useState<ExoSessionLiveState | null>(null);
+  const [telemetry, setTelemetry] = useState<ExoTelemetry>({});
+  const [deviceOnline, setDeviceOnline] = useState<boolean>(false);
+  const [exercises, setExercises] = useState<any[]>([]);
   const [socket, setSocket] = useState<Socket | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    // 1. Fetch initial state
     const fetchState = async () => {
       try {
         const res = await ExoskeletonService.getState(sessionId);
-        setExoState(res.data);
+        const data: ExoSessionLiveState = res.data;
+        setExoState(data);
+        if (data?.telemetry) setTelemetry(data.telemetry);
+        if (Array.isArray(data?.devices)) {
+          setDeviceOnline(data.devices.some((d) => d.online));
+        }
       } catch (e: any) {
         if (e.response && e.response.status === 404) {
-          // Auto-init if not exists
           try {
-            await ExoskeletonService.initSession(sessionId, 300); // Default 5 mins for now
+            await ExoskeletonService.initSession(sessionId, 300);
             const res2 = await ExoskeletonService.getState(sessionId);
             setExoState(res2.data);
-          } catch (initErr) {
+          } catch {
             setError('Failed to initialize exoskeleton session.');
           }
         } else {
@@ -39,10 +47,19 @@ export default function LiveSessionView({ sessionId, onBack }: LiveSessionViewPr
       }
     };
 
-    fetchState();
+    const fetchExercises = async () => {
+      try {
+        const res = await DataService.getExercises();
+        setExercises(res?.data || []);
+      } catch {
+        // Non-fatal
+      }
+    };
 
-    // 2. Setup WebSocket
-    const newSocket = io('http://localhost:5000');
+    fetchState();
+    fetchExercises();
+
+    const newSocket = io(SOCKET_URL);
     setSocket(newSocket);
 
     newSocket.on('connect', () => {
@@ -51,8 +68,18 @@ export default function LiveSessionView({ sessionId, onBack }: LiveSessionViewPr
 
     newSocket.on('exo:state_update', (data: ExoSessionLiveState) => {
       if (data.session_id === sessionId) {
-        setExoState(data);
+        setExoState((prev) => ({ ...prev, ...data }));
       }
+    });
+
+    newSocket.on('exo:update', (data: ExoTelemetry) => {
+      if (!data.session_id || data.session_id === sessionId) {
+        setTelemetry(data);
+      }
+    });
+
+    newSocket.on('exo:device_status', (data: ExoDeviceStatus) => {
+      setDeviceOnline(Boolean(data?.online));
     });
 
     return () => {
@@ -73,45 +100,73 @@ export default function LiveSessionView({ sessionId, onBack }: LiveSessionViewPr
     }
   };
 
+  const handleSelectExercise = async (exerciseId: number) => {
+    try {
+      await ExoskeletonService.setExercise(sessionId, exerciseId);
+      setExoState((prev) => (prev ? { ...prev, current_exercise_id: exerciseId } : prev));
+    } catch (e: any) {
+      alert(`Failed to select exercise: ${e.response?.data?.message || e.message}`);
+    }
+  };
+
   if (loading) return <div className="p-8">Connecting to hardware...</div>;
   if (error) return <div className="p-8 text-red-500">{error}</div>;
   if (!exoState) return <div className="p-8">State unavailable.</div>;
 
   return (
     <div className="p-8 max-w-4xl mx-auto animate-in fade-in duration-500">
-      <div className="flex items-center gap-4 mb-8">
-        <button onClick={onBack} className="text-slate-500 hover:text-slate-800 dark:hover:text-white transition-colors">
-          ← Back to Sessions
-        </button>
-        <h1 className="text-3xl font-bold text-slate-800 dark:text-white">Live Session Control</h1>
+      <div className="flex items-center justify-between gap-4 mb-8">
+        <div className="flex items-center gap-4">
+          <button onClick={onBack} className="text-slate-500 hover:text-slate-800 dark:hover:text-white transition-colors">
+            ← Back to Sessions
+          </button>
+          <h1 className="text-3xl font-bold text-slate-800 dark:text-white">Live Session Control</h1>
+        </div>
+        <div
+          className={`flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-bold ${
+            deviceOnline
+              ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+              : 'bg-slate-200 dark:bg-slate-700 text-slate-500 dark:text-slate-300'
+          }`}
+        >
+          <Cpu className="w-4 h-4" />
+          {deviceOnline ? 'ESP32 Online' : 'ESP32 Offline'}
+        </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
-        {/* Status Card */}
+      {/* State & Timer Cards */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
         <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-700 p-6 flex flex-col items-center justify-center relative overflow-hidden">
           {exoState.state === 'emergency_stop' && (
             <div className="absolute inset-0 bg-red-500/10 animate-pulse border-2 border-red-500 rounded-2xl pointer-events-none" />
           )}
-          
+
           <h2 className="text-sm font-semibold text-slate-500 uppercase tracking-wider mb-4">System State</h2>
-          
-          <div className="text-5xl font-black mb-2 capitalize" style={{
-            color: exoState.state === 'running' ? '#10b981' : 
-                   exoState.state === 'emergency_stop' ? '#ef4444' : 
-                   exoState.state === 'paused' ? '#f59e0b' : '#3b82f6'
-          }}>
+
+          <div
+            className="text-5xl font-black mb-2 capitalize"
+            style={{
+              color:
+                exoState.state === 'running'
+                  ? '#10b981'
+                  : exoState.state === 'emergency_stop'
+                    ? '#ef4444'
+                    : exoState.state === 'paused'
+                      ? '#f59e0b'
+                      : '#3b82f6',
+            }}
+          >
             {exoState.state}
           </div>
-          
+
           <div className="text-slate-500 font-medium">Motor: {exoState.motor_state}</div>
         </div>
 
-        {/* Timer Card */}
         <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-700 p-6 flex flex-col items-center justify-center">
           <h2 className="text-sm font-semibold text-slate-500 uppercase tracking-wider mb-4">
             {exoState.state === 'countdown' ? 'Starting In' : 'Elapsed Time'}
           </h2>
-          
+
           {exoState.state === 'countdown' ? (
             <div className="text-7xl font-black text-amber-500">{exoState.countdown_remaining}</div>
           ) : (
@@ -123,23 +178,93 @@ export default function LiveSessionView({ sessionId, onBack }: LiveSessionViewPr
         </div>
       </div>
 
+      {/* Live ESP32 Hardware Telemetry */}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+        <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-700 p-4">
+          <div className="flex items-center gap-2 text-xs font-semibold text-slate-500 mb-1">
+            <Activity className="w-4 h-4 text-cyan-500" />
+            Servo 1 Angle
+          </div>
+          <div className="text-2xl font-bold text-slate-800 dark:text-white">
+            {telemetry.servo1Angle ?? telemetry.jointAngle ?? 0}°
+          </div>
+        </div>
+
+        <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-700 p-4">
+          <div className="flex items-center gap-2 text-xs font-semibold text-slate-500 mb-1">
+            <Activity className="w-4 h-4 text-emerald-500" />
+            Servo 2 Angle
+          </div>
+          <div className="text-2xl font-bold text-slate-800 dark:text-white">
+            {telemetry.servo2Angle ?? 0}°
+          </div>
+        </div>
+
+        <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-700 p-4">
+          <div className="flex items-center gap-2 text-xs font-semibold text-slate-500 mb-1">
+            <Zap className="w-4 h-4 text-amber-500" />
+            Sensors (C1 / C2)
+          </div>
+          <div className="text-2xl font-bold text-slate-800 dark:text-white">
+            {telemetry.sensor1 ?? 0} / {telemetry.sensor2 ?? 0}
+          </div>
+        </div>
+
+        <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-700 p-4">
+          <div className="flex items-center gap-2 text-xs font-semibold text-slate-500 mb-1">
+            <Thermometer className="w-4 h-4 text-rose-500" />
+            Reps / Temp
+          </div>
+          <div className="text-2xl font-bold text-slate-800 dark:text-white">
+            {telemetry.repCount ?? 0} · {telemetry.motorTemp ?? 0}°C
+          </div>
+        </div>
+      </div>
+
+      {/* Pre-Programmed Exercise Selector */}
+      {exercises.length > 0 && (
+        <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-700 p-6 mb-6">
+          <h2 className="text-sm font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider mb-3">
+            Pre-Programmed Exercise
+          </h2>
+          <div className="flex flex-wrap gap-2">
+            {exercises.map((ex) => {
+              const selected = exoState.current_exercise_id === ex.id;
+              return (
+                <button
+                  key={ex.id}
+                  onClick={() => handleSelectExercise(ex.id)}
+                  className={`px-4 py-2 rounded-xl text-sm font-semibold transition-all border ${
+                    selected
+                      ? 'bg-cyan-500 text-white border-cyan-500 shadow-sm'
+                      : 'bg-slate-50 dark:bg-slate-700/50 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  {ex.name}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Controls */}
       <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-700 p-8">
         <h2 className="text-lg font-bold text-slate-800 dark:text-white mb-6">Exoskeleton Controls</h2>
-        
+
         <div className="flex flex-wrap gap-4 justify-center">
-          {(exoState.state === 'pending' || exoState.state === 'stopped') && (
-            <button 
+          {(exoState.state === 'pending' || exoState.state === 'stopped' || exoState.state === 'completed') && (
+            <button
               onClick={() => handleAction('start')}
               className="flex items-center gap-2 px-8 py-4 bg-emerald-500 hover:bg-emerald-600 text-white font-bold rounded-2xl transition-all shadow-lg shadow-emerald-500/30 hover:scale-105 active:scale-95"
             >
               <Play className="w-6 h-6 fill-current" />
-              START
+              {exoState.state === 'pending' ? 'START' : 'RESTART'}
             </button>
           )}
 
           {exoState.state === 'running' && (
-            <button 
+            <button
               onClick={() => handleAction('pause')}
               className="flex items-center gap-2 px-8 py-4 bg-amber-500 hover:bg-amber-600 text-white font-bold rounded-2xl transition-all shadow-lg shadow-amber-500/30 hover:scale-105 active:scale-95"
             >
@@ -149,7 +274,7 @@ export default function LiveSessionView({ sessionId, onBack }: LiveSessionViewPr
           )}
 
           {exoState.state === 'paused' && (
-            <button 
+            <button
               onClick={() => handleAction('resume')}
               className="flex items-center gap-2 px-8 py-4 bg-emerald-500 hover:bg-emerald-600 text-white font-bold rounded-2xl transition-all shadow-lg shadow-emerald-500/30 hover:scale-105 active:scale-95"
             >
@@ -159,7 +284,7 @@ export default function LiveSessionView({ sessionId, onBack }: LiveSessionViewPr
           )}
 
           {(exoState.state === 'running' || exoState.state === 'paused' || exoState.state === 'countdown') && (
-            <button 
+            <button
               onClick={() => handleAction('stop')}
               className="flex items-center gap-2 px-8 py-4 bg-slate-500 hover:bg-slate-600 text-white font-bold rounded-2xl transition-all shadow-lg shadow-slate-500/30 hover:scale-105 active:scale-95"
             >
@@ -170,9 +295,8 @@ export default function LiveSessionView({ sessionId, onBack }: LiveSessionViewPr
 
           <div className="w-full h-px bg-slate-200 dark:bg-slate-700 my-4" />
 
-          {/* Emergency Stop - Always available unless already emergency stopped or completed */}
           {exoState.state !== 'emergency_stop' && exoState.state !== 'completed' && (
-            <button 
+            <button
               onClick={() => handleAction('emergencyStop')}
               className="flex items-center gap-2 px-12 py-4 bg-red-600 hover:bg-red-700 text-white font-black text-xl rounded-2xl transition-all shadow-xl shadow-red-600/40 hover:scale-105 active:scale-95 w-full justify-center"
             >
@@ -180,9 +304,9 @@ export default function LiveSessionView({ sessionId, onBack }: LiveSessionViewPr
               EMERGENCY STOP
             </button>
           )}
-          
+
           {exoState.state === 'emergency_stop' && (
-            <button 
+            <button
               onClick={() => handleAction('start')}
               className="flex items-center gap-2 px-8 py-4 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-2xl transition-all shadow-lg shadow-blue-600/30 hover:scale-105 active:scale-95 w-full justify-center"
             >

@@ -41,7 +41,13 @@ export default function ExercisesView() {
           targetMuscles: 'Quadriceps, Hamstrings',
           sets: '3 sets of 10 reps',
           frequency: 'Daily',
-          count: 0
+          count: 0,
+          profile_code: ex.profile_code || 'CUSTOM',
+          servo1_min: ex.servo1_min ?? 0,
+          servo1_max: ex.servo1_max ?? 90,
+          servo2_min: ex.servo2_min ?? 0,
+          servo2_max: ex.servo2_max ?? 90,
+          speed: ex.speed ?? 30
         }));
         setExercises(mapped);
         setSelectedExercise(mapped[0]);
@@ -208,6 +214,38 @@ export default function ExercisesView() {
                     <div className="pt-3 border-t border-slate-200 dark:border-slate-600/50 flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400 font-medium">
                       <Flame className="w-4 h-4 text-orange-500" />
                       Provides high quad tendon load & active stretching
+                    </div>
+                  </div>
+
+                  {/* ESP32 Hardware Profile */}
+                  <div className="sm:col-span-2 bg-cyan-50/50 dark:bg-slate-700/40 p-4 rounded-2xl border border-cyan-100 dark:border-slate-600/50">
+                    <div className="flex items-center justify-between mb-3">
+                      <h3 className="text-xs font-bold text-cyan-800 dark:text-cyan-300 uppercase tracking-wider">
+                        ESP32 Prosthesis Profile
+                      </h3>
+                      <span className="px-2.5 py-0.5 rounded-full bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 text-[11px] font-bold font-mono">
+                        {selectedExercise.profile_code || 'CUSTOM'}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-4 text-sm">
+                      <div>
+                        <div className="text-[10px] text-slate-400 font-bold uppercase">Servo 1 Range</div>
+                        <div className="font-bold text-slate-800 dark:text-slate-100 mt-0.5">
+                          {selectedExercise.servo1_min ?? 0}° – {selectedExercise.servo1_max ?? 90}°
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] text-slate-400 font-bold uppercase">Servo 2 Range</div>
+                        <div className="font-bold text-slate-800 dark:text-slate-100 mt-0.5">
+                          {selectedExercise.servo2_min ?? 0}° – {selectedExercise.servo2_max ?? 90}°
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] text-slate-400 font-bold uppercase">Speed</div>
+                        <div className="font-bold text-slate-800 dark:text-slate-100 mt-0.5">
+                          {selectedExercise.speed ?? 30}°/s
+                        </div>
+                      </div>
                     </div>
                   </div>
                 </div>

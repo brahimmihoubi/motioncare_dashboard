@@ -116,6 +116,31 @@ export type ExoSessionState =
   | 'completed'
   | 'emergency_stop';
 
+export interface ExoTelemetry {
+  session_id?: number;
+  deviceId?: string;
+  batteryLevel?: number;
+  motorTemp?: number;
+  jointAngle?: number;
+  servo1Angle?: number;
+  servo2Angle?: number;
+  sensor1?: number;
+  sensor2?: number;
+  velocity?: number;
+  repCount?: number;
+  setCount?: number;
+  errorCode?: string | null;
+  updatedAt?: string;
+}
+
+export interface ExoDeviceStatus {
+  device_id: string;
+  online: boolean;
+  session_id: number | null;
+  firmware: string | null;
+  updated_at: string;
+}
+
 export interface ExoSessionLiveState {
   session_id: number;
   state: ExoSessionState;
@@ -127,6 +152,8 @@ export interface ExoSessionLiveState {
   total_duration_seconds?: number;
   error_code: string | null;
   updated_at: string;
+  telemetry?: ExoTelemetry | null;
+  devices?: ExoDeviceStatus[];
 }
 
 // Session (full SRS statuses)
