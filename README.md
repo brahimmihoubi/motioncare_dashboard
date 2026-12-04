@@ -184,6 +184,18 @@ The development server starts on `http://0.0.0.0:3000` and is accessible from an
 | `clean` | `rm -rf dist server.js` | Remove build artifacts |
 | `lint` | `tsc --noEmit` | TypeScript type checking without emit |
 
+### Connecting with Backend, Mobile App & ESP32
+
+To run the full connected MotionCare ecosystem (Admin Dashboard + Mobile App + Backend + ESP32 Prosthesis):
+
+1. **Start Mosquitto MQTT Broker** on the host machine listening on `0.0.0.0:1883`.
+2. **Start `motioncare_backend`** (`npm run dev` on port `5000`, with `MQTT_URL=mqtt://127.0.0.1:1883` in `.env`).
+3. **Configure & start `motioncare_dashboard`** (this app): create `.env` with `VITE_API_URL=http://<YOUR_LAN_IP>:5000/api` and `VITE_SOCKET_URL=http://<YOUR_LAN_IP>:5000` (or `localhost` if browsing on the same machine), then run `npm run dev`.
+4. **Configure & start `motioncare` (Mobile App):** set `EXPO_PUBLIC_API_URL=http://<YOUR_LAN_IP>:5000/api` in `.env` and run `npm start`.
+5. **Flash `motioncare_esp32/motioncare_esp32.ino`:** set your Wi-Fi credentials and `MQTT_BROKER` to `<YOUR_LAN_IP>`.
+
+Both the dashboard and mobile app share the same backend REST + Socket.IO state, so sessions, pre-programmed exercises, and emergency stops stay synchronized across all screens and the ESP32.
+
 ---
 
 ## 6. Environment Configuration
