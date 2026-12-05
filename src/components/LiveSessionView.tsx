@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { ExoskeletonService, DataService } from '../services/api';
 import { ExoSessionLiveState, ExoTelemetry, ExoDeviceStatus } from '../types';
 import { io, Socket } from 'socket.io-client';
-import { Play, Pause, Square, AlertOctagon, RotateCcw, Cpu, Activity, Zap, Thermometer } from 'lucide-react';
+import { Play, Pause, Square, AlertOctagon, RotateCcw, Cpu, Activity, Battery, AlertTriangle } from 'lucide-react';
 
 interface LiveSessionViewProps {
   sessionId: number;
@@ -10,6 +10,17 @@ interface LiveSessionViewProps {
 }
 
 const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || 'http://localhost:5000';
+const SUPPORTED_PROFILES = ['LEG_CURL', 'KNEE_FLEX_EXT'];
+
+const ERROR_MESSAGES: Record<string, string> = {
+  NO_EXERCISE: 'Select an exercise first',
+  UNSUPPORTED_PROFILE: 'This exercise is not available on the prototype yet',
+  RANGE_TOO_SMALL: 'Exercise range is too small — check the exercise settings',
+  BUSY: 'Stop the current exercise before changing it',
+  PCA9685_NOT_FOUND: 'Device hardware error (servo driver)',
+  CONNECTION_LOST: 'Connection was lost — the exercise was paused. Press Resume',
+  EMERGENCY_STOP: 'Emergency stop — the knee is holding its position',
+};
 
 export default function LiveSessionView({ sessionId, onBack }: LiveSessionViewProps) {
   const [exoState, setExoState] = useState<ExoSessionLiveState | null>(null);
@@ -113,6 +124,13 @@ export default function LiveSessionView({ sessionId, onBack }: LiveSessionViewPr
   if (error) return <div className="p-8 text-red-500">{error}</div>;
   if (!exoState) return <div className="p-8">State unavailable.</div>;
 
+  const selectedEx = exercises.find((ex) => ex.id === exoState.current_exercise_id);
+  const servo1Val = telemetry.servo1Angle ?? 0;
+  const activeProfile = telemetry.profileCode || selectedEx?.profile_code;
+  const hipText = servo1Val === 0 && SUPPORTED_PROFILES.includes(activeProfile) ? 'OFF' : `${servo1Val}°`;
+  const batteryPct = telemetry.batteryLevel ?? 0;
+  const errorMessage = telemetry.errorCode ? (ERROR_MESSAGES[telemetry.errorCode] || telemetry.errorCode) : null;
+
   return (
     <div className="p-8 max-w-4xl mx-auto animate-in fade-in duration-500">
       <div className="flex items-center justify-between gap-4 mb-8">
@@ -183,40 +201,40 @@ export default function LiveSessionView({ sessionId, onBack }: LiveSessionViewPr
         <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-700 p-4">
           <div className="flex items-center gap-2 text-xs font-semibold text-slate-500 mb-1">
             <Activity className="w-4 h-4 text-cyan-500" />
-            Servo 1 Angle
+            Knee Angle
           </div>
           <div className="text-2xl font-bold text-slate-800 dark:text-white">
-            {telemetry.servo1Angle ?? telemetry.jointAngle ?? 0}°
+            {telemetry.servo2Angle ?? telemetry.jointAngle ?? 0}°
           </div>
         </div>
 
         <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-700 p-4">
           <div className="flex items-center gap-2 text-xs font-semibold text-slate-500 mb-1">
             <Activity className="w-4 h-4 text-emerald-500" />
-            Servo 2 Angle
+            Hip
           </div>
-          <div className="text-2xl font-bold text-slate-800 dark:text-white">
-            {telemetry.servo2Angle ?? 0}°
-          </div>
-        </div>
-
-        <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-700 p-4">
-          <div className="flex items-center gap-2 text-xs font-semibold text-slate-500 mb-1">
-            <Zap className="w-4 h-4 text-amber-500" />
-            Sensors (C1 / C2)
-          </div>
-          <div className="text-2xl font-bold text-slate-800 dark:text-white">
-            {telemetry.sensor1 ?? 0} / {telemetry.sensor2 ?? 0}
+          <div className={`text-2xl font-bold ${hipText === 'OFF' ? 'text-slate-400' : 'text-slate-800 dark:text-white'}`}>
+            {hipText}
           </div>
         </div>
 
         <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-700 p-4">
           <div className="flex items-center gap-2 text-xs font-semibold text-slate-500 mb-1">
-            <Thermometer className="w-4 h-4 text-rose-500" />
-            Reps / Temp
+            <Play className="w-4 h-4 text-amber-500" />
+            Progress
           </div>
-          <div className="text-2xl font-bold text-slate-800 dark:text-white">
-            {telemetry.repCount ?? 0} · {telemetry.motorTemp ?? 0}°C
+          <div className="text-lg font-bold text-slate-800 dark:text-white">
+            Rep {telemetry.repCount ?? 0} · Set {telemetry.setCount ?? 0}
+          </div>
+        </div>
+
+        <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-700 p-4">
+          <div className="flex items-center gap-2 text-xs font-semibold text-slate-500 mb-1">
+            <Battery className={`w-4 h-4 ${batteryPct < 20 ? 'text-red-500' : 'text-emerald-500'}`} />
+            Battery
+          </div>
+          <div className={`text-2xl font-bold ${batteryPct < 20 ? 'text-red-500' : 'text-slate-800 dark:text-white'}`}>
+            {batteryPct}%
           </div>
         </div>
       </div>
@@ -229,22 +247,34 @@ export default function LiveSessionView({ sessionId, onBack }: LiveSessionViewPr
           </h2>
           <div className="flex flex-wrap gap-2">
             {exercises.map((ex) => {
+              const supported = SUPPORTED_PROFILES.includes(ex.profile_code);
               const selected = exoState.current_exercise_id === ex.id;
               return (
                 <button
                   key={ex.id}
-                  onClick={() => handleSelectExercise(ex.id)}
+                  disabled={!supported}
+                  onClick={() => supported && handleSelectExercise(ex.id)}
                   className={`px-4 py-2 rounded-xl text-sm font-semibold transition-all border ${
-                    selected
-                      ? 'bg-cyan-500 text-white border-cyan-500 shadow-sm'
-                      : 'bg-slate-50 dark:bg-slate-700/50 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-600 hover:bg-slate-100'
+                    !supported
+                      ? 'bg-slate-100 dark:bg-slate-800 text-slate-400 border-slate-200 dark:border-slate-700 opacity-50 cursor-not-allowed'
+                      : selected
+                        ? 'bg-cyan-500 text-white border-cyan-500 shadow-sm'
+                        : 'bg-slate-50 dark:bg-slate-700/50 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-600 hover:bg-slate-100'
                   }`}
                 >
-                  {ex.name}
+                  {ex.name}{!supported ? ' (Not on prototype)' : ''}
                 </button>
               );
             })}
           </div>
+        </div>
+      )}
+
+      {/* Error Banner */}
+      {errorMessage && (
+        <div className="flex items-center gap-3 bg-red-500/10 border border-red-500/40 text-red-600 dark:text-red-400 rounded-2xl p-4 mb-6 font-semibold text-sm">
+          <AlertTriangle className="w-5 h-5 shrink-0" />
+          <span>{errorMessage}</span>
         </div>
       )}
 

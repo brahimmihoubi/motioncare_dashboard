@@ -129,6 +129,8 @@ export interface ExoTelemetry {
   velocity?: number;
   repCount?: number;
   setCount?: number;
+  deviceState?: string | null;
+  profileCode?: string | null;
   errorCode?: string | null;
   updatedAt?: string;
 }
